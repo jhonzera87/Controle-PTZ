@@ -1,0 +1,23 @@
+{
+  "server_port": 8443,
+  "cameras": {
+    "cam1": {
+      "name": "CAM 1",
+      "ip": "192.168.0.100",
+      "visca_port": 52381,
+      "rtsp": "rtsp://admin:ieqsede2026@192.168.0.100:554/media/video2"
+    },
+    "cam2": {
+      "name": "CAM 2",
+      "ip": "192.168.0.101",
+      "visca_port": 52381,
+      "rtsp": "rtsp://admin:ieqsede2026@192.168.0.101:554/media/video2"
+    },
+    "cam3": {
+      "name": "CAM 3",
+      "ip": "192.168.0.102",
+      "visca_port": 52381,
+      "rtsp": "rtsp://admin:ieqsede2026@192.168.0.102:554/media/video2"
+    }
+  }
+}
