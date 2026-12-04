@@ -1,0 +1,7 @@
+api:
+  listen: "127.0.0.1:1984"
+
+streams:
+  cam1: rtsp://admin:ieqsede2026@192.168.0.100:554/media/video2
+  cam2: rtsp://admin:ieqsede2026@192.168.0.101:554/media/video2
+  cam3: rtsp://admin:ieqsede2026@192.168.0.102:554/media/video2
