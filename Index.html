@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#000000" />
+  <title>PTZ Blackmagic HUD</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh;
+      background: #050608; color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    .stage {
+      position: fixed; inset: 0; width: 100vw; height: 100dvh;
+      background: radial-gradient(circle at center, #11161f 0%, #050608 100%);
+      z-index: 1;
+    }
+    video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    video.fit-contain { object-fit: contain; }
+
+    .no-signal {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      font-family: monospace; font-size: 11px; letter-spacing: 1.5px;
+      color: rgba(148, 163, 184, 0.55);
+      pointer-events: none; text-align: center;
+    }
+
+    .overlay-layer { position: absolute; inset: 0; pointer-events: none; display: none; }
+    .overlay-layer.visible { display: block; }
+    .grid-v { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.34); }
+    .grid-h { position: absolute; left: 0; right: 0; height: 1px; background: rgba(255, 255, 255, 0.34); }
+    .phi-v { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(250, 204, 21, 0.38); }
+    .phi-h { position: absolute; left: 0; right: 0; height: 1px; background: rgba(250, 204, 21, 0.38); }
+    .safe-action { position: absolute; inset: 5%; border: 1px solid rgba(255, 255, 255, 0.28); }
+    .safe-title { position: absolute; inset: 10%; border: 1px dashed rgba(255, 255, 255, 0.24); }
+
+    .v-wrap { position: absolute; inset: 0; display: flex; width: 100%; height: 100%; }
+    .v-mask { flex: 1; height: 100%; background: rgba(0, 0, 0, 0.48); }
+    .v-box {
+      position: relative; width: 31.64%; height: 100%;
+      border-left: 1.5px solid #f59e0b; border-right: 1.5px solid #f59e0b;
+    }
+    .v-tag {
+      position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%);
+      background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(245, 158, 11, 0.6);
+      color: #fde68a; font-family: monospace; font-size: 9px; font-weight: 700;
+      padding: 2px 6px; border-radius: 4px; white-space: nowrap;
+    }
+    .v-sub-v { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(245, 158, 11, 0.28); }
+    .v-sub-h { position: absolute; left: 0; right: 0; height: 1px; background: rgba(245, 158, 11, 0.28); }
+
+    .level-hud {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 220px; height: 40px;
+      display: none; align-items: center; justify-content: center;
+      pointer-events: none;
+    }
+    .level-hud.visible { display: flex; }
+    .level-ref-left, .level-ref-right {
+      position: absolute; width: 22px; height: 1.5px; background: rgba(255, 255, 255, 0.45);
+    }
+    .level-ref-left { left: 14px; }
+    .level-ref-right { right: 14px; }
+    .level-bar {
+      width: 130px; height: 2px; background: #f59e0b;
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.85); transition: background-color 0.15s;
+    }
+    .level-hud.leveled .level-bar { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+    .level-badge {
+      position: absolute; top: -18px; background: rgba(12, 15, 20, 0.72);
+      padding: 1px 6px; border-radius: 4px; font-family: monospace; font-size: 10px; font-weight: 700; color: #f59e0b;
+    }
+    .level-hud.leveled .level-badge { color: #22c55e; }
+
+    /* HUD Superior */
+    .hud-top {
+      position: fixed; top: 10px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 6px; z-index: 10; pointer-events: none;
+    }
+    .pill-group {
+      display: flex; align-items: center; gap: 3px;
+      background: rgba(12, 15, 20, 0.72);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px; padding: 3px;
+      pointer-events: auto;
+    }
+    .hud-btn {
+      background: transparent; color: #cbd5e1; border: none;
+      border-radius: 7px; padding: 6px 9px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+      cursor: pointer; white-space: nowrap;
+      display: flex; align-items: center; gap: 5px;
+    }
+    .hud-btn.active { background: rgba(255, 255, 255, 0.20); color: #fff; }
+    .tally-dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+    .hud-btn.active .tally-dot { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+
+    .telemetry {
+      background: rgba(12, 15, 20, 0.72);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px; padding: 6px 10px;
+      font-family: monospace; font-size: 11px; color: #e2e8f0;
+      display: flex; align-items: center; gap: 7px; white-space: nowrap;
+    }
+    .telemetry b { color: #f59e0b; font-weight: 700; }
+    .ws-dot { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; }
+    .ws-dot.online { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    .gp-badge {
+      padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800;
+      background: rgba(100, 116, 139, 0.25); color: #94a3b8;
+    }
+    .gp-badge.connected {
+      background: rgba(34, 197, 94, 0.25); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.5);
+    }
+
+    /* Joystick Virtual na Tela */
+    .vjoy-zone {
+      position: fixed; left: 22px; bottom: 64px;
+      width: 126px; height: 126px;
+      border-radius: 50%;
+      background: rgba(12, 15, 20, 0.52);
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center;
+      z-index: 15; touch-action: none;
+    }
+    .vjoy-zone.visible { display: flex; }
+    .vjoy-stick {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: rgba(245, 158, 11, 0.85);
+      border: 2px solid #fde68a;
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+      transform: translate(0px, 0px);
+      pointer-events: none;
+    }
+
+    /* HUD Inferior */
+    .hud-bottom {
+      position: fixed; bottom: 12px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; z-index: 10; pointer-events: none;
+    }
+
+    /* Gavetas Flutuantes */
+    .drawer {
+      position: fixed; top: 52px;
+      width: min(320px, calc(100vw - 24px));
+      max-height: calc(100dvh - 115px); overflow-y: auto;
+      background: rgba(12, 15, 20, 0.92);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 12px; padding: 12px;
+      display: none; flex-direction: column; gap: 8px; z-index: 20;
+    }
+    .drawer.open { display: flex; }
+    #settingsDrawer { right: 12px; }
+    #imageDrawer { left: 12px; }
+
+    .section-title {
+      font-size: 10px; font-weight: 800; letter-spacing: 0.8px;
+      color: #94a3b8; text-transform: uppercase;
+    }
+    .seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .duo-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .mini-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #e2e8f0; border-radius: 7px; padding: 7px 6px;
+      font-size: 11px; font-weight: 700; cursor: pointer; text-align: center;
+    }
+    .mini-btn.active {
+      background: rgba(245, 158, 11, 0.25);
+      border-color: #f59e0b; color: #fde68a;
+    }
+    .mini-btn:active { background: rgba(255, 255, 255, 0.24); }
+
+    .setting-item { display: flex; flex-direction: column; gap: 3px; }
+    .setting-header { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; }
+    .setting-val { font-family: monospace; font-weight: 700; color: #f59e0b; }
+    input[type="range"] { width: 100%; accent-color: #f59e0b; height: 18px; margin: 0; touch-action: pan-x; }
+    #rngIris { accent-color: #fbbf24; }
+    #rngGain { accent-color: #34d399; }
+    #rngRGain { accent-color: #ef4444; }
+    #rngBGain { accent-color: #3b82f6; }
+
+    .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12); }
+    .check-grid label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #e2e8f0; cursor: pointer; }
+    .check-grid input { accent-color: #f59e0b; width: 14px; height: 14px; }
+    .divider { height: 1px; background: rgba(255,255,255,0.12); margin: 2px 0; }
+    .hint-box {
+      font-size: 10px; line-height: 1.4; color: #94a3b8;
+      background: rgba(255, 255, 255, 0.05); padding: 7px 8px; border-radius: 7px;
+    }
+
+    @media (orientation: portrait) {
+      .telemetry { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="no-signal" id="noSignal">MSE • CONECTANDO STREAM AO VIVO...</div>
+    <video id="player" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+
+    <div class="overlay-layer" id="gridThirds">
+      <div class="grid-v" style="left:33.33%"></div>
+      <div class="grid-v" style="left:66.66%"></div>
+      <div class="grid-h" style="top:33.33%"></div>
+      <div class="grid-h" style="top:66.66%"></div>
+    </div>
+
+    <div class="overlay-layer" id="gridGolden">
+      <div class="phi-v" style="left:38.2%"></div>
+      <div class="phi-v" style="left:61.8%"></div>
+      <div class="phi-h" style="top:38.2%"></div>
+      <div class="phi-h" style="top:61.8%"></div>
+    </div>
+
+    <div class="overlay-layer" id="gridSafe">
+      <div class="safe-action"></div>
+      <div class="safe-title"></div>
+    </div>
+
+    <div class="overlay-layer" id="gridVertical">
+      <div class="v-wrap">
+        <div class="v-mask"></div>
+        <div class="v-box">
+          <span class="v-tag">9:16 TELÃO</span>
+          <div class="v-sub-v" style="left:33.33%"></div>
+          <div class="v-sub-v" style="left:66.66%"></div>
+          <div class="v-sub-h" style="top:33.33%"></div>
+          <div class="v-sub-h" style="top:66.66%"></div>
+        </div>
+        <div class="v-mask"></div>
+      </div>
+    </div>
+
+    <div class="level-hud" id="levelHud">
+      <span class="level-badge" id="levelBadge">0.0°</span>
+      <div class="level-ref-left"></div>
+      <div class="level-bar" id="levelBar"></div>
+      <div class="level-ref-right"></div>
+    </div>
+  </div>
+
+  <!-- Joystick Virtual na Tela -->
+  <div class="vjoy-zone" id="vjoyZone">
+    <div class="vjoy-stick" id="vjoyStick"></div>
+  </div>
+
+  <!-- HUD Superior -->
+  <div class="hud-top">
+    <div class="pill-group">
+      <button class="hud-btn cam-btn active" data-cam="cam1"><span class="tally-dot"></span>CAM 1</button>
+      <button class="hud-btn cam-btn" data-cam="cam2"><span class="tally-dot"></span>CAM 2</button>
+      <button class="hud-btn cam-btn" data-cam="cam3"><span class="tally-dot"></span>CAM 3</button>
+    </div>
+
+    <div class="telemetry">
+      <span class="ws-dot" id="wsDot"></span>
+      <span class="gp-badge" id="gpBadge">GAMEPAD OFF</span>
+      <span id="hudText">PAN <b>0</b> • TILT <b>0</b> • PARADO</span>
+    </div>
+
+    <div class="pill-group">
+      <button class="hud-btn" id="btnAudio">ÁUDIO</button>
+      <button class="hud-btn" id="btnImage">FOCO/COR</button>
+      <button class="hud-btn" id="btnFullscreen">⛶</button>
+      <button class="hud-btn" id="btnSettings">AJUSTES</button>
+    </div>
+  </div>
+
+  <!-- Gaveta Esquerda: Exposição, Íris/Ganho, Foco & Cores RGB -->
+  <div class="drawer" id="imageDrawer">
+    <div class="section-title">Exposição, Íris & Ganho</div>
+    <div class="duo-row">
+      <button class="mini-btn exp-mode-btn active" data-emode="auto">EXP AUTO</button>
+      <button class="mini-btn exp-mode-btn" data-emode="manual">EXP MANUAL</button>
+    </div>
+
+    <div class="setting-item">
+      <div class="setting-header"><span>Íris (Abertura)</span><span class="setting-val" style="color:#fbbf24" id="valIris">F2.8</span></div>
+      <input type="range" id="rngIris" min="0" max="12" step="1" value="9" />
+    </div>
+    <div class="setting-item">
+      <div class="setting-header"><span>Ganho (ISO / dB)</span><span class="setting-val" style="color:#34d399" id="valGain">0 dB</span></div>
+      <input type="range" id="rngGain" min="1" max="12" step="1" value="1" />
+    </div>
+    <button class="mini-btn" id="btnResetExposure">Resetar Luz (Padrão)</button>
+
+    <div class="divider"></div>
+    <div class="section-title">Controle de Foco</div>
+    <div class="seg-row">
+      <button class="mini-btn focus-mode-btn active" data-fmode="auto">AUTO</button>
+      <button class="mini-btn focus-mode-btn" data-fmode="manual">MANUAL</button>
+      <button class="mini-btn" id="btnOnePushAF">1-PUSH AF</button>
+    </div>
+    <div class="duo-row">
+      <button class="mini-btn" id="btnFocusNear">FOCO - (PERTO)</button>
+      <button class="mini-btn" id="btnFocusFar">FOCO + (LONGE)</button>
+    </div>
+
+    <div class="divider"></div>
+    <div class="section-title">Balanço de Branco & RGB</div>
+    <div class="seg-row">
+      <button class="mini-btn wb-mode-btn active" data-wb="auto">WB AUTO</button>
+      <button class="mini-btn wb-mode-btn" data-wb="manual">WB MANUAL</button>
+      <button class="mini-btn" id="btnOnePushWB">1-PUSH WB</button>
+    </div>
+
+    <div class="setting-item">
+      <div class="setting-header"><span>Vermelho (R Gain)</span><span class="setting-val" style="color:#f87171" id="valRGain">128</span></div>
+      <input type="range" id="rngRGain" min="0" max="255" step="1" value="128" />
+    </div>
+    <div class="setting-item">
+      <div class="setting-header"><span>Azul (B Gain)</span><span class="setting-val" style="color:#60a5fa" id="valBGain">128</span></div>
+      <input type="range" id="rngBGain" min="0" max="255" step="1" value="128" />
+    </div>
+    <button class="mini-btn" id="btnResetColor">Resetar Cor (R128 / B128)</button>
+  </div>
+
+  <!-- Gaveta Direita: Ajustes de Controle Analógico & Guias -->
+  <div class="drawer" id="settingsDrawer">
+    <div class="section-title">Controle Analógico & Velocidade</div>
+    <div class="setting-item">
+      <div class="setting-header"><span>Vel. Máx. Pan</span><span class="setting-val" id="valPanSpeed">18</span></div>
+      <input type="range" id="rngPanSpeed" min="1" max="24" step="1" value="18" />
+    </div>
+    <div class="setting-item">
+      <div class="setting-header"><span>Vel. Máx. Tilt</span><span class="setting-val" id="valTiltSpeed">14</span></div>
+      <input type="range" id="rngTiltSpeed" min="1" max="20" step="1" value="14" />
+    </div>
+    <div class="setting-item">
+      <div class="setting-header"><span>Zona Morta Analógico</span><span class="setting-val" id="valDeadzone">0.12</span></div>
+      <input type="range" id="rngDeadzone" min="0.05" max="0.35" step="0.01" value="0.12" />
+    </div>
+
+    <div class="hint-box">
+      <b>Mapeamento Gamepad Bluetooth:</b><br/>
+      • Analógico Esq: Pan / Tilt proporcional<br/>
+      • L1/L2: Zoom Out • R1/R2: Zoom In<br/>
+      • Setas Esq/Dir: Trocar CAM 1/2/3<br/>
+      • Setas Cima/Baixo: Foco Manual<br/>
+      • Botão A: 1-Push AF • Botão B: Centro 0°
+    </div>
+
+    <div class="check-grid">
+      <label><input type="checkbox" id="chkVirtualJoy" /> Joystick Tela</label>
+      <label><input type="checkbox" id="chkGridThirds" /> Terços (3×3)</label>
+      <label><input type="checkbox" id="chkGridGolden" /> Prop. Áurea (Phi)</label>
+      <label><input type="checkbox" id="chkGridSafe" /> Safe Area</label>
+      <label><input type="checkbox" id="chkGridVertical" /> Telão (9:16)</label>
+      <label><input type="checkbox" id="chkLevel" /> Sensor de Nível</label>
+      <label><input type="checkbox" id="chkFillScreen" /> Preencher Tela</label>
+      <label><input type="checkbox" id="chkInvertPan" /> Inverter Pan</label>
+      <label><input type="checkbox" id="chkInvertTilt" /> Inverter Tilt</label>
+    </div>
+    <button class="mini-btn" id="btnResetSettings">Restaurar Padrão</button>
+  </div>
+
+  <!-- HUD Inferior -->
+  <div class="hud-bottom">
+    <div class="pill-group">
+      <button class="hud-btn" id="btnToggleJoy">JOYSTICK</button>
+      <button class="hud-btn" id="btnHome">CENTRO 0°</button>
+    </div>
+
+    <div class="pill-group">
+      <button class="hud-btn" id="btnZoomOut">ZOOM -</button>
+      <button class="hud-btn" id="btnZoomIn">ZOOM +</button>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_CFG = {
+      deadzone: 0.12, maxPanSpeed: 18, maxTiltSpeed: 14,
+      invertPan: false, invertTilt: false,
+      showVirtualJoy: true,
+      showThirds: true, showGolden: false, showSafe: false, showVertical: false,
+      showLevel: true, fillScreen: true
+    };
+    let cfg = { ...DEFAULT_CFG };
+    try {
+      const saved = JSON.parse(localStorage.getItem("ptz_gamepad_cfg"));
+      if (saved && typeof saved === "object") cfg = { ...DEFAULT_CFG, ...saved };
+    } catch (_) {}
+    function saveCfg() { try { localStorage.setItem("ptz_gamepad_cfg", JSON.stringify(cfg)); } catch (_) {} }
+
+    const videoEl = document.getElementById("player");
+    const noSignalEl = document.getElementById("noSignal");
+    const hudTextEl = document.getElementById("hudText");
+    const wsDotEl = document.getElementById("wsDot");
+    const gpBadgeEl = document.getElementById("gpBadge");
+    const settingsDrawer = document.getElementById("settingsDrawer");
+    const imageDrawer = document.getElementById("imageDrawer");
+    const btnSettings = document.getElementById("btnSettings");
+    const btnImage = document.getElementById("btnImage");
+    const btnAudio = document.getElementById("btnAudio");
+    const btnFullscreen = document.getElementById("btnFullscreen");
+    const btnToggleJoy = document.getElementById("btnToggleJoy");
+    const btnHome = document.getElementById("btnHome");
+    const vjoyZone = document.getElementById("vjoyZone");
+    const vjoyStick = document.getElementById("vjoyStick");
+    const levelHud = document.getElementById("levelHud");
+    const levelBar = document.getElementById("levelBar");
+    const levelBadge = document.getElementById("levelBadge");
+
+    const rngPanSpeed = document.getElementById("rngPanSpeed");
+    const rngTiltSpeed = document.getElementById("rngTiltSpeed");
+    const rngDeadzone = document.getElementById("rngDeadzone");
+    const chkVirtualJoy = document.getElementById("chkVirtualJoy");
+    const chkInvertPan = document.getElementById("chkInvertPan");
+    const chkInvertTilt = document.getElementById("chkInvertTilt");
+    const chkGridThirds = document.getElementById("chkGridThirds");
+    const chkGridGolden = document.getElementById("chkGridGolden");
+    const chkGridSafe = document.getElementById("chkGridSafe");
+    const chkGridVertical = document.getElementById("chkGridVertical");
+    const chkLevel = document.getElementById("chkLevel");
+    const chkFillScreen = document.getElementById("chkFillScreen");
+
+    function syncSettingsUI() {
+      rngPanSpeed.value = cfg.maxPanSpeed;
+      document.getElementById("valPanSpeed").textContent = cfg.maxPanSpeed;
+      rngTiltSpeed.value = cfg.maxTiltSpeed;
+      document.getElementById("valTiltSpeed").textContent = cfg.maxTiltSpeed;
+      rngDeadzone.value = cfg.deadzone;
+      document.getElementById("valDeadzone").textContent = Number(cfg.deadzone).toFixed(2);
+      chkVirtualJoy.checked = !!cfg.showVirtualJoy;
+      vjoyZone.classList.toggle("visible", !!cfg.showVirtualJoy);
+      btnToggleJoy.classList.toggle("active", !!cfg.showVirtualJoy);
+      chkInvertPan.checked = !!cfg.invertPan;
+      chkInvertTilt.checked = !!cfg.invertTilt;
+      chkGridThirds.checked = !!cfg.showThirds;
+      document.getElementById("gridThirds").classList.toggle("visible", !!cfg.showThirds);
+      chkGridGolden.checked = !!cfg.showGolden;
+      document.getElementById("gridGolden").classList.toggle("visible", !!cfg.showGolden);
+      chkGridSafe.checked = !!cfg.showSafe;
+      document.getElementById("gridSafe").classList.toggle("visible", !!cfg.showSafe);
+      chkGridVertical.checked = !!cfg.showVertical;
+      document.getElementById("gridVertical").classList.toggle("visible", !!cfg.showVertical);
+      chkLevel.checked = !!cfg.showLevel;
+      levelHud.classList.toggle("visible", !!cfg.showLevel);
+      chkFillScreen.checked = !!cfg.fillScreen;
+      videoEl.classList.toggle("fit-contain", !cfg.fillScreen);
+    }
+    syncSettingsUI();
+
+    btnSettings.addEventListener("click", () => {
+      const isOpen = settingsDrawer.classList.toggle("open");
+      btnSettings.classList.toggle("active", isOpen);
+    });
+    btnImage.addEventListener("click", () => {
+      const isOpen = imageDrawer.classList.toggle("open");
+      btnImage.classList.toggle("active", isOpen);
+    });
+    btnAudio.addEventListener("click", () => {
+      videoEl.muted = !videoEl.muted;
+      videoEl.volume = 1.0;
+      const audioOn = !videoEl.muted;
+      btnAudio.classList.toggle("active", audioOn);
+      btnAudio.textContent = audioOn ? "ÁUDIO ON" : "ÁUDIO";
+    });
+    btnFullscreen.addEventListener("click", async () => {
+      try {
+        if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+        else await document.exitFullscreen();
+      } catch (_) {}
+    });
+    document.addEventListener("fullscreenchange", () => {
+      btnFullscreen.classList.toggle("active", !!document.fullscreenElement);
+    });
+    btnToggleJoy.addEventListener("click", () => {
+      cfg.showVirtualJoy = !cfg.showVirtualJoy;
+      syncSettingsUI();
+      saveCfg();
+    });
+
+    rngPanSpeed.addEventListener("input", () => { cfg.maxPanSpeed = Number(rngPanSpeed.value); syncSettingsUI(); saveCfg(); });
+    rngTiltSpeed.addEventListener("input", () => { cfg.maxTiltSpeed = Number(rngTiltSpeed.value); syncSettingsUI(); saveCfg(); });
+    rngDeadzone.addEventListener("input", () => { cfg.deadzone = Number(rngDeadzone.value); syncSettingsUI(); saveCfg(); });
+    chkVirtualJoy.addEventListener("change", () => { cfg.showVirtualJoy = chkVirtualJoy.checked; syncSettingsUI(); saveCfg(); });
+    chkInvertPan.addEventListener("change", () => { cfg.invertPan = chkInvertPan.checked; saveCfg(); });
+    chkInvertTilt.addEventListener("change", () => { cfg.invertTilt = chkInvertTilt.checked; saveCfg(); });
+    chkGridThirds.addEventListener("change", () => { cfg.showThirds = chkGridThirds.checked; syncSettingsUI(); saveCfg(); });
+    chkGridGolden.addEventListener("change", () => { cfg.showGolden = chkGridGolden.checked; syncSettingsUI(); saveCfg(); });
+    chkGridSafe.addEventListener("change", () => { cfg.showSafe = chkGridSafe.checked; syncSettingsUI(); saveCfg(); });
+    chkGridVertical.addEventListener("change", () => { cfg.showVertical = chkGridVertical.checked; syncSettingsUI(); saveCfg(); });
+    chkLevel.addEventListener("change", () => { cfg.showLevel = chkLevel.checked; syncSettingsUI(); saveCfg(); });
+    chkFillScreen.addEventListener("change", () => { cfg.fillScreen = chkFillScreen.checked; syncSettingsUI(); saveCfg(); });
+    document.getElementById("btnResetSettings").addEventListener("click", () => { cfg = { ...DEFAULT_CFG }; syncSettingsUI(); saveCfg(); });
+
+    // --- SENSOR DE NÍVEL ---
+    let smoothRoll = 0;
+    window.addEventListener("devicemotion", (ev) => {
+      const g = ev.accelerationIncludingGravity;
+      if (!g || g.x === null || g.y === null) return;
+      const angle = (screen.orientation && typeof screen.orientation.angle === "number")
+        ? screen.orientation.angle : (window.orientation || 0);
+      let rawRoll = 0;
+      if (angle === 90) rawRoll = Math.atan2(g.y, g.x) * (180 / Math.PI);
+      else if (angle === 270 || angle === -90) rawRoll = Math.atan2(-g.y, -g.x) * (180 / Math.PI);
+      else if (angle === 180) rawRoll = Math.atan2(-g.x, g.y) * (180 / Math.PI);
+      else rawRoll = Math.atan2(g.x, -g.y) * (180 / Math.PI);
+
+      smoothRoll = smoothRoll * 0.8 + rawRoll * 0.2;
+      const isLeveled = Math.abs(smoothRoll) <= 1.0;
+      levelHud.classList.toggle("leveled", isLeveled);
+      levelBar.style.transform = "rotate(" + (-smoothRoll).toFixed(2) + "deg)";
+      levelBadge.textContent = (isLeveled ? "0.0°" : smoothRoll.toFixed(1) + "°");
+    });
+
+    // --- WEBSOCKET CONTROLE VISCA ---
+    let currentCam = "cam1";
+    let ws = null;
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(proto + "//" + location.host + "/ws");
+      ws.onopen = () => {
+        wsDotEl.classList.add("online");
+        ws.send(JSON.stringify({ type: "select_cam", cam: currentCam }));
+      };
+      ws.onclose = () => {
+        wsDotEl.classList.remove("online");
+        setTimeout(connectWS, 1500);
+      };
+    }
+    function sendWS(payload) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload)); }
+
+    function selectCamera(camId) {
+      currentCam = camId;
+      document.querySelectorAll(".cam-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cam === camId);
+      });
+      sendWS({ type: "select_cam", cam: currentCam });
+      startVideoMSE(currentCam);
+    }
+
+    document.querySelectorAll(".cam-btn").forEach((btn) => {
+      btn.addEventListener("click", () => selectCamera(btn.dataset.cam));
+    });
+
+    // --- PLAYER DE VÍDEO AO VIVO VIA MSE (WEBSOCKET MP4 DO GO2RTC) ---
+    let videoWs = null;
+    let mediaSource = null;
+    let sourceBuffer = null;
+    let chunkQueue = [];
+    let mseReconnectTimer = null;
+
+    function getSupportedMseCodecs() {
+      if (typeof MediaSource === "undefined") return "";
+      const candidates = [
+        'video/mp4; codecs="avc1.64002a,mp4a.40.2"',
+        'video/mp4; codecs="avc1.64001f,mp4a.40.2"',
+        'video/mp4; codecs="avc1.64002a"',
+        'video/mp4; codecs="avc1.4d002a"',
+        'video/mp4; codecs="avc1.42e01e"'
+      ];
+      return candidates.filter((c) => MediaSource.isTypeSupported(c)).join(",");
+    }
+
+    function appendNextChunk() {
+      if (!sourceBuffer || sourceBuffer.updating || chunkQueue.length === 0) return;
+      const chunk = chunkQueue.shift();
+      try {
+        sourceBuffer.appendBuffer(chunk);
+      } catch (e) {
+        chunkQueue = [];
+      }
+    }
+
+    function startVideoMSE(camId) {
+      clearTimeout(mseReconnectTimer);
+      noSignalEl.style.display = "block";
+      noSignalEl.textContent = "MSE • CONECTANDO " + camId.toUpperCase() + "...";
+
+      if (videoWs) {
+        try { videoWs.close(); } catch (_) {}
+        videoWs = null;
+      }
+      chunkQueue = [];
+      sourceBuffer = null;
+
+      if (typeof MediaSource === "undefined") {
+        noSignalEl.textContent = "NAVEGADOR SEM SUPORTE MSE";
+        return;
+      }
+
+      mediaSource = new MediaSource();
+      videoEl.src = URL.createObjectURL(mediaSource);
+
+      mediaSource.addEventListener("sourceopen", () => {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        videoWs = new WebSocket(proto + "//" + location.host + "/ws/video?src=" + camId);
+        videoWs.binaryType = "arraybuffer";
+
+        videoWs.onopen = () => {
+          const codecs = getSupportedMseCodecs();
+          videoWs.send(JSON.stringify({ type: "mse", value: codecs }));
+        };
+
+        videoWs.onmessage = (ev) => {
+          if (typeof ev.data === "string") {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === "mse" && msg.value && mediaSource.readyState === "open") {
+                sourceBuffer = mediaSource.addSourceBuffer(msg.value);
+                sourceBuffer.mode = "segments";
+                sourceBuffer.addEventListener("updateend", () => {
+                  // Mantem latencia baixa descartando buffer antigo e acompanhando borda ao vivo
+                  try {
+                    if (videoEl.buffered.length > 0) {
+                      const start = videoEl.buffered.start(0);
+                      const end = videoEl.buffered.end(0);
+                      if (end - videoEl.currentTime > 0.8) {
+                        videoEl.currentTime = end - 0.15;
+                      }
+                      if (videoEl.currentTime - start > 3.0 && !sourceBuffer.updating) {
+                        sourceBuffer.remove(start, videoEl.currentTime - 2.0);
+                        return;
+                      }
+                    }
+                  } catch (_) {}
+                  appendNextChunk();
+                });
+                noSignalEl.style.display = "none";
+                videoEl.play().catch(() => {});
+              }
+            } catch (_) {}
+          } else if (ev.data instanceof ArrayBuffer) {
+            if (chunkQueue.length > 30) chunkQueue.shift();
+            chunkQueue.push(ev.data);
+            appendNextChunk();
+          }
+        };
+
+        videoWs.onclose = () => {
+          if (currentCam === camId) {
+            mseReconnectTimer = setTimeout(() => startVideoMSE(camId), 1500);
+          }
+        };
+      });
+    }
+
+    // --- EXPOSIÇÃO, ÍRIS & GANHO ---
+    const IRIS_TABLE = [
+      { code: 0x00, label: "Fechada" },
+      { code: 0x05, label: "F11" },
+      { code: 0x06, label: "F9.6" },
+      { code: 0x07, label: "F8.0" },
+      { code: 0x08, label: "F6.8" },
+      { code: 0x09, label: "F5.6" },
+      { code: 0x0A, label: "F4.8" },
+      { code: 0x0B, label: "F4.0" },
+      { code: 0x0C, label: "F3.4" },
+      { code: 0x0D, label: "F2.8" },
+      { code: 0x0E, label: "F2.4" },
+      { code: 0x0F, label: "F2.0" },
+      { code: 0x11, label: "F1.8" }
+    ];
+
+    function setActiveExpBtn(mode) {
+      document.querySelectorAll(".exp-mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.emode === mode);
+      });
+    }
+    document.querySelectorAll(".exp-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveExpBtn(btn.dataset.emode);
+        sendWS({ type: "exposure_mode", mode: btn.dataset.emode });
+      });
+    });
+
+    const rngIris = document.getElementById("rngIris");
+    const rngGain = document.getElementById("rngGain");
+    let expTimer = null;
+
+    rngIris.addEventListener("input", () => {
+      const item = IRIS_TABLE[Number(rngIris.value)] || IRIS_TABLE[9];
+      document.getElementById("valIris").textContent = item.label;
+      setActiveExpBtn("manual");
+      clearTimeout(expTimer);
+      expTimer = setTimeout(() => sendWS({ type: "iris", code: item.code }), 45);
+    });
+
+    rngGain.addEventListener("input", () => {
+      const lvl = Number(rngGain.value);
+      document.getElementById("valGain").textContent = ((lvl - 1) * 3) + " dB";
+      setActiveExpBtn("manual");
+      clearTimeout(expTimer);
+      expTimer = setTimeout(() => sendWS({ type: "gain", level: lvl }), 45);
+    });
+
+    document.getElementById("btnResetExposure").addEventListener("click", () => {
+      rngIris.value = 9;
+      document.getElementById("valIris").textContent = "F2.8";
+      rngGain.value = 1;
+      document.getElementById("valGain").textContent = "0 dB";
+      sendWS({ type: "exposure_reset" });
+    });
+
+    // --- FOCO & CORES RGB ---
+    function setActiveFocusBtn(mode) {
+      document.querySelectorAll(".focus-mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.fmode === mode);
+      });
+    }
+    document.querySelectorAll(".focus-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveFocusBtn(btn.dataset.fmode);
+        sendWS({ type: "focus_mode", mode: btn.dataset.fmode });
+      });
+    });
+    document.getElementById("btnOnePushAF").addEventListener("click", () => {
+      setActiveFocusBtn("manual");
+      sendWS({ type: "focus_mode", mode: "manual" });
+      sendWS({ type: "focus_mode", mode: "one_push" });
+    });
+
+    function bindHoldAction(el, onDown, onUp) {
+      const start = (e) => { e.preventDefault(); onDown(); };
+      const stop = (e) => { e.preventDefault(); onUp(); };
+      el.addEventListener("touchstart", start, { passive: false });
+      el.addEventListener("touchend", stop);
+      el.addEventListener("touchcancel", stop);
+      el.addEventListener("mousedown", start);
+      el.addEventListener("mouseup", stop);
+    }
+
+    bindHoldAction(
+      document.getElementById("btnFocusNear"),
+      () => { setActiveFocusBtn("manual"); sendWS({ type: "focus_mode", mode: "manual" }); sendWS({ type: "focus_drive", dir: "near", speed: 2 }); },
+      () => sendWS({ type: "focus_drive", dir: "stop" })
+    );
+    bindHoldAction(
+      document.getElementById("btnFocusFar"),
+      () => { setActiveFocusBtn("manual"); sendWS({ type: "focus_mode", mode: "manual" }); sendWS({ type: "focus_drive", dir: "far", speed: 2 }); },
+      () => sendWS({ type: "focus_drive", dir: "stop" })
+    );
+
+    function setActiveWbBtn(mode) {
+      document.querySelectorAll(".wb-mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.wb === mode);
+      });
+    }
+    document.querySelectorAll(".wb-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveWbBtn(btn.dataset.wb);
+        sendWS({ type: "wb_mode", mode: btn.dataset.wb });
+      });
+    });
+    document.getElementById("btnOnePushWB").addEventListener("click", () => {
+      setActiveWbBtn("manual");
+      sendWS({ type: "wb_mode", mode: "one_push" });
+    });
+
+    const rngRGain = document.getElementById("rngRGain");
+    const rngBGain = document.getElementById("rngBGain");
+    let rgbTimer = null;
+    function scheduleRgbSend(channel, value) {
+      setActiveWbBtn("manual");
+      clearTimeout(rgbTimer);
+      rgbTimer = setTimeout(() => sendWS({ type: "rgb_gain", channel, value }), 45);
+    }
+    rngRGain.addEventListener("input", () => {
+      const v = Number(rngRGain.value);
+      document.getElementById("valRGain").textContent = v;
+      scheduleRgbSend("r", v);
+    });
+    rngBGain.addEventListener("input", () => {
+      const v = Number(rngBGain.value);
+      document.getElementById("valBGain").textContent = v;
+      scheduleRgbSend("b", v);
+    });
+    document.getElementById("btnResetColor").addEventListener("click", () => {
+      rngRGain.value = 128;
+      rngBGain.value = 128;
+      document.getElementById("valRGain").textContent = "128";
+      document.getElementById("valBGain").textContent = "128";
+      sendWS({ type: "rgb_reset" });
+    });
+
+    btnHome.addEventListener("click", () => sendWS({ type: "home" }));
+    bindHoldAction(document.getElementById("btnZoomIn"), () => sendWS({ type: "zoom", dir: "in", speed: 3 }), () => sendWS({ type: "zoom", dir: "stop" }));
+    bindHoldAction(document.getElementById("btnZoomOut"), () => sendWS({ type: "zoom", dir: "out", speed: 3 }), () => sendWS({ type: "zoom", dir: "stop" }));
+
+    // --- JOYSTICK VIRTUAL NA TELA ---
+    let vjoyActive = false;
+    let vjoyX = 0, vjoyY = 0;
+
+    function updateVirtualJoy(clientX, clientY) {
+      const rect = vjoyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width / 2 - 18;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      vjoyStick.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      vjoyX = dx / maxR;
+      vjoyY = dy / maxR;
+    }
+
+    function resetVirtualJoy() {
+      vjoyActive = false;
+      vjoyX = 0;
+      vjoyY = 0;
+      vjoyStick.style.transform = "translate(0px, 0px)";
+    }
+
+    vjoyZone.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      vjoyActive = true;
+      updateVirtualJoy(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    vjoyZone.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (vjoyActive) updateVirtualJoy(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    vjoyZone.addEventListener("touchend", resetVirtualJoy);
+    vjoyZone.addEventListener("touchcancel", resetVirtualJoy);
+
+    // --- GAMEPAD BLUETOOTH + CONTROLE UNIFICADO PAN/TILT/ZOOM ---
+    function mapAxisSpeed(rawVal, maxSpeed) {
+      const absVal = Math.abs(rawVal);
+      if (absVal < cfg.deadzone) return 0;
+      const norm = Math.min(1, (absVal - cfg.deadzone) / Math.max(0.05, 1 - cfg.deadzone));
+      return Math.max(1, Math.round(Math.pow(norm, 1.5) * maxSpeed));
+    }
+
+    let lastMoveKey = "";
+    let lastZoomKey = "";
+    let lastFocusKey = "";
+    let prevButtons = {};
+    let lastSendTime = 0;
+
+    function pollControllers(now) {
+      requestAnimationFrame(pollControllers);
+
+      let axX = 0, axY = 0;
+      let zoomOutVal = 0, zoomInVal = 0;
+      let gpConnected = false;
+
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      let gp = null;
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) { gp = pads[i]; break; }
+      }
+
+      if (gp) {
+        gpConnected = true;
+        axX = gp.axes[0] || 0;
+        axY = gp.axes[1] || 0;
+
+        const b = gp.buttons || [];
+        const l1 = b[4] && b[4].pressed ? 0.5 : 0;
+        const l2 = b[6] ? (b[6].value || (b[6].pressed ? 0.6 : 0)) : 0;
+        const r1 = b[5] && b[5].pressed ? 0.5 : 0;
+        const r2 = b[7] ? (b[7].value || (b[7].pressed ? 0.6 : 0)) : 0;
+        zoomOutVal = Math.max(l1, l2);
+        zoomInVal = Math.max(r1, r2);
+
+        // Botoes de clique unico com debounce
+        const pressedA = !!(b[0] && b[0].pressed);
+        if (pressedA && !prevButtons.A) {
+          setActiveFocusBtn("manual");
+          sendWS({ type: "focus_mode", mode: "manual" });
+          sendWS({ type: "focus_mode", mode: "one_push" });
+        }
+        prevButtons.A = pressedA;
+
+        const pressedB = !!(b[1] && b[1].pressed);
+        if (pressedB && !prevButtons.B) {
+          sendWS({ type: "home" });
+        }
+        prevButtons.B = pressedB;
+
+        const camOrder = ["cam1", "cam2", "cam3"];
+        const pressedLeft = !!(b[14] && b[14].pressed);
+        if (pressedLeft && !prevButtons.Left) {
+          const idx = (camOrder.indexOf(currentCam) + 2) % 3;
+          selectCamera(camOrder[idx]);
+        }
+        prevButtons.Left = pressedLeft;
+
+        const pressedRight = !!(b[15] && b[15].pressed);
+        if (pressedRight && !prevButtons.Right) {
+          const idx = (camOrder.indexOf(currentCam) + 1) % 3;
+          selectCamera(camOrder[idx]);
+        }
+        prevButtons.Right = pressedRight;
+
+        // D-Pad Cima/Baixo -> Foco Manual
+        const fUp = !!(b[12] && b[12].pressed);
+        const fDown = !!(b[13] && b[13].pressed);
+        const fKey = fUp ? "far" : (fDown ? "near" : "stop");
+        if (fKey !== lastFocusKey) {
+          lastFocusKey = fKey;
+          if (fKey !== "stop") {
+            setActiveFocusBtn("manual");
+            sendWS({ type: "focus_mode", mode: "manual" });
+          }
+          sendWS({ type: "focus_drive", dir: fKey, speed: 2 });
+        }
+      }
+
+      gpBadgeEl.classList.toggle("connected", gpConnected);
+      gpBadgeEl.textContent = gpConnected ? "GAMEPAD ON" : "GAMEPAD OFF";
+
+      if (vjoyActive) {
+        axX = vjoyX;
+        axY = vjoyY;
+      }
+
+      if (cfg.invertPan) axX = -axX;
+      if (cfg.invertTilt) axY = -axY;
+
+      if (now - lastSendTime < 45) return;
+      lastSendTime = now;
+
+      // Pan / Tilt proporcional
+      const panSpeed = mapAxisSpeed(axX, cfg.maxPanSpeed);
+      const tiltSpeed = mapAxisSpeed(axY, cfg.maxTiltSpeed);
+      const panDir = panSpeed === 0 ? 3 : (axX > 0 ? 2 : 1);
+      const tiltDir = tiltSpeed === 0 ? 3 : (axY > 0 ? 2 : 1);
+
+      const moveKey = `${panDir}_${tiltDir}_${panSpeed}_${tiltSpeed}`;
+      if (moveKey !== lastMoveKey) {
+        lastMoveKey = moveKey;
+        if (panDir === 3 && tiltDir === 3) {
+          sendWS({ type: "stop" });
+          hudTextEl.innerHTML = "PAN <b>0</b> • TILT <b>0</b> • PARADO";
+        } else {
+          sendWS({
+            type: "move",
+            pan_speed: panSpeed || 1,
+            tilt_speed: tiltSpeed || 1,
+            pan_dir: panDir,
+            tilt_dir: tiltDir
+          });
+          hudTextEl.innerHTML = `PAN <b>v${panSpeed}</b> • TILT <b>v${tiltSpeed}</b> • MOVENDO`;
+        }
+      }
+
+      // Zoom pelos gatilhos L1/L2 e R1/R2
+      if (gpConnected) {
+        let zDir = "stop";
+        let zSpd = 0;
+        if (zoomInVal > 0.15 && zoomInVal >= zoomOutVal) {
+          zDir = "in";
+          zSpd = Math.max(1, Math.min(7, Math.round(zoomInVal * 7)));
+        } else if (zoomOutVal > 0.15) {
+          zDir = "out";
+          zSpd = Math.max(1, Math.min(7, Math.round(zoomOutVal * 7)));
+        }
+        const zKey = `${zDir}_${zSpd}`;
+        if (zKey !== lastZoomKey) {
+          lastZoomKey = zKey;
+          sendWS({ type: "zoom", dir: zDir, speed: zSpd });
+        }
+      }
+    }
+
+    connectWS();
+    startVideoMSE(currentCam);
+    requestAnimationFrame(pollControllers);
+  </script>
+</body>
+</html>
